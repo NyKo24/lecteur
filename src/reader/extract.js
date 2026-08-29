@@ -36,8 +36,54 @@
   ]);
 
   /** Seuls ces hôtes ont le droit de rester en <iframe> (lecteurs vidéo). */
-  const VIDEO_EMBED =
-    /\/\/(?:[\w-]+\.)*(?:youtube(?:-nocookie)?\.com|youtu\.be|player\.vimeo\.com|dailymotion\.com|ina\.fr|arte\.tv|soundcloud\.com|spotify\.com)\//i;
+  const VIDEO_HOSTS = new Set([
+    "youtube.com", "www.youtube.com",
+    "youtube-nocookie.com", "www.youtube-nocookie.com",
+    "youtu.be", "www.youtu.be",
+    "player.vimeo.com",
+    "dailymotion.com", "www.dailymotion.com", "geo.dailymotion.com",
+    "ina.fr", "www.ina.fr",
+    "arte.tv", "www.arte.tv",
+    "w.soundcloud.com",
+    "open.spotify.com",
+  ]);
+
+  /**
+   * Comparaison sur l'hôte analysé, et non par recherche de motif : une regexp
+   * non ancrée laisserait passer `https://pisteur.example/x//youtube.com/`,
+   * c'est-à-dire exactement le cadre tiers que la liste blanche existe pour
+   * écarter.
+   */
+  function isVideoEmbed(src) {
+    try {
+      const url = new URL(src, document.baseURI);
+      return (
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        VIDEO_HOSTS.has(url.hostname.toLowerCase())
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  const SAFE_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:", "ftp:"]);
+
+  /**
+   * Liste blanche de schémas, sur une valeur d'abord débarrassée de ses
+   * caractères de contrôle : Chrome les retire *n'importe où* dans une URL
+   * avant de l'analyser, si bien qu'un `href="jav&#9;ascript:…"` s'exécute
+   * alors qu'une simple recherche du mot « javascript » en tête ne voit rien.
+   *
+   * @param {boolean} allowInlineImage `data:image/…` n'a de sens que pour la
+   *   source d'une image ; un SVG chargé ainsi n'exécute pas ses scripts.
+   */
+  function isSafeUrl(raw, allowInlineImage) {
+    const value = raw.replace(/[\u0000-\u0020]/g, "");
+    const scheme = value.match(/^([a-z][a-z0-9+.-]*:)/i);
+    if (!scheme) return true; // relative, ancre, protocol-relative
+    if (SAFE_SCHEMES.has(scheme[1].toLowerCase())) return true;
+    return allowInlineImage && /^data:image\//i.test(value);
+  }
 
   /* Habillage de navigation à retirer avant l'analyse. Readability écarte déjà
      la plupart des blocs de ce type, mais quand ils sont *imbriqués dans* le
@@ -53,7 +99,10 @@
     // Bandeaux de maintenance et boîtes de navigation MediaWiki, mêmes classes
     // dans toutes les langues.
     ".ambox",
-    ".metadata",
+    // .metadata seul est une classe de thème courante (WordPress et bien
+    // d'autres l'emploient pour la signature ou la date) : la restreindre au
+    // contenu MediaWiki, sous peine d'amputer de vrais articles.
+    ".mw-parser-output .metadata",
     ".bandeau-container",
     ".navbox",
   ].join(",");
@@ -154,21 +203,38 @@
       const tag = el.tagName.toUpperCase();
 
       if (tag === "IFRAME") {
-        if (!VIDEO_EMBED.test(el.getAttribute("src") || "")) doomed.push(el);
-        continue;
-      }
-      if (BLOCKED.has(tag)) {
+        if (!isVideoEmbed(el.getAttribute("src") || "")) {
+          doomed.push(el);
+          continue;
+        }
+        // srcdoc l'emporte sur src : sans cela un cadre à l'adresse permise
+        // afficherait tout autre chose que la vidéo attendue.
+        el.removeAttribute("srcdoc");
+      } else if (BLOCKED.has(tag)) {
         doomed.push(el);
         continue;
       }
+
+      // Une image en loading="lazy" ne se charge jamais dans le lecteur : elle
+      // vit désormais dans un conteneur de défilement imbriqué sous un hôte en
+      // position:fixed, et Chrome n'y réévalue pas le chargement différé — même
+      // en plein milieu de l'écran, elle reste vide. Or le chargement différé
+      // est aujourd'hui la norme (WordPress l'ajoute d'office).
+      if (tag === "IMG") el.removeAttribute("loading");
+
+      const inlineImageOk = tag === "IMG" || tag === "SOURCE";
 
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
         if (name.startsWith("on")) {
           el.removeAttribute(attr.name);
+        } else if (name === "style") {
+          // Le lecteur impose sa propre mise en forme, et un style en ligne
+          // peut poser un position:fixed qui recouvre jusqu'au bouton fermer.
+          el.removeAttribute(attr.name);
         } else if (
           (name === "href" || name === "src" || name === "xlink:href") &&
-          /^\s*(javascript|vbscript|data:text\/html)/i.test(attr.value)
+          !isSafeUrl(attr.value, inlineImageOk)
         ) {
           el.removeAttribute(attr.name);
         }
@@ -228,6 +294,19 @@
   }
 
   /**
+   * Remonte le JSON-LD niché sous un conteneur masqué avant que celui-ci ne
+   * soit supprimé. NEVER_HIDDEN ne protège que les balises que le parcours
+   * atteint : sous un `<div style="display:none">`, tournure très répandue, la
+   * branche entière est écartée d'un bloc et l'auteur repart avec elle.
+   */
+  function rescueMetadata(clone) {
+    const buried = clone.querySelectorAll(
+      `[${HIDDEN_MARK}] script[type="application/ld+json"]`
+    );
+    for (const script of buried) clone.body.appendChild(script);
+  }
+
+  /**
    * @returns {{title:string, byline:string, siteName:string, lang:string,
    *            dir:string, length:number, content:DocumentFragment} | null}
    */
@@ -246,6 +325,7 @@
     const marked = markHidden();
     try {
       const clone = document.cloneNode(true);
+      rescueMetadata(clone);
       for (const el of clone.querySelectorAll(`[${HIDDEN_MARK}]`)) el.remove();
       stripChrome(clone);
       promoteLazyImages(clone);

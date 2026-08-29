@@ -318,30 +318,54 @@
       else closeReader();
       return;
     }
-    if (e.target instanceof HTMLElement && e.target.closest(".dc-panel")) return;
+    // ⌘+ et ⌘− appartiennent au zoom du navigateur : y toucher ferait varier
+    // le texte du lecteur sous les pieds de qui zoome sa fenêtre.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    // composedPath()[0] plutôt que e.target : vu depuis le document, la cible
+    // est reciblée sur l'hôte du shadow root, et le test « suis-je dans le
+    // panneau ? » ne répondrait jamais oui — régler la largeur au curseur
+    // changerait aussi la taille du texte.
+    const target = e.composedPath()[0];
+    if (target instanceof Element && target.closest(".dc-panel")) return;
+
     if (e.key === "+" || e.key === "=") nudge("sizePx", +1);
     else if (e.key === "-" || e.key === "_") nudge("sizePx", -1);
   }
 
   function freezePage() {
+    const paused = [];
+    for (const media of document.querySelectorAll("video, audio")) {
+      if (!media.paused && !media.muted) {
+        media.pause();
+        paused.push(media);
+      }
+    }
+
     saved = {
+      scrollX: window.scrollX,
       scrollY: window.scrollY,
       htmlOverflow: document.documentElement.style.overflow,
       bodyOverflow: document.body ? document.body.style.overflow : "",
+      paused,
     };
     document.documentElement.style.overflow = "hidden";
     if (document.body) document.body.style.overflow = "hidden";
-
-    for (const media of document.querySelectorAll("video, audio")) {
-      if (!media.paused && !media.muted) media.pause();
-    }
   }
 
+  /** Rend la page exactement dans l'état où le lecteur l'a trouvée. */
   function thawPage() {
     if (!saved) return;
     document.documentElement.style.overflow = saved.htmlOverflow;
     if (document.body) document.body.style.overflow = saved.bodyOverflow;
-    window.scrollTo(0, saved.scrollY);
+    window.scrollTo(saved.scrollX, saved.scrollY);
+
+    for (const media of saved.paused) {
+      // Une reprise refusée (lecture automatique bloquée, média détaché entre
+      // temps) ne doit pas empêcher la fermeture.
+      media.play().catch(() => {});
+    }
+
     saved = null;
   }
 
@@ -389,8 +413,10 @@
       // pleine séance de réglage.
       surface.addEventListener("wheel", () => panelOpen && togglePanel(false), { passive: true });
       window.addEventListener("resize", syncControls, { passive: true });
+      // Un seul écouteur : en capture, le document est déjà sur le chemin des
+      // touches frappées dans le shadow root. En inscrire un second sur le
+      // shadow root ferait tout passer deux fois, et « + » sauterait 2 px.
       document.addEventListener("keydown", onKeydown, true);
-      shadow.addEventListener("keydown", onKeydown, true);
 
       surface.focus?.();
     } finally {

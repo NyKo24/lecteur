@@ -98,11 +98,26 @@ sous licence Apache 2.0 — voir `LICENSE-readability.md`.
 ## Test de non-régression
 
 `test/article.html` est une page fabriquée qui réunit les pièges rencontrés sur
-de vrais sites : image en `data-src`, menu déplié en `display:none`, modale
-d'abonnement masquée, JSON-LD placé dans le corps de page, titre suffixé du nom
-du site. Elle se sert avec `node tools/build-bundle.mjs && node tools/serve.mjs`
-puis s'ouvre sur `http://localhost:8765/article.html`.
+de vrais sites, ou signalés en revue de code. Elle se sert avec
+`node tools/build-bundle.mjs && node tools/serve.mjs` puis s'ouvre sur
+`http://localhost:8765/article.html`.
 
-Le lecteur doit y afficher : le titre sans le suffixe, « Revue de test ·
-Benjamin Roger » en sous-titre, deux images, et aucune trace du menu ni de la
-modale.
+Extraction :
+
+- image chargée en `data-src`, menu déplié en `display:none`, modale
+  d'abonnement masquée, JSON-LD enfoui sous un conteneur masqué, titre suffixé
+  du nom du site.
+- Attendu : titre sans le suffixe, « Revue de test · Benjamin Roger » en
+  sous-titre, deux images affichées, aucune trace du menu ni de la modale.
+
+Assainissement, section « Pièges d'assainissement » :
+
+- `href="jav&#9;ascript:…"` — Chrome retire les caractères de contrôle avant
+  d'analyser une URL, un simple test du mot « javascript » en tête ne voit rien.
+- `href="data:text/html,…"`, `<iframe src="https://pisteur.example/x//youtube.com/">`
+  (adresse tierce déguisée en hôte autorisé), `<iframe srcdoc>` sur une adresse
+  pourtant autorisée, `style="position:fixed;inset:0"` qui recouvrirait le
+  lecteur jusqu'au bouton fermer.
+- Attendu : ces quatre `href`/`src` disparaissent, le seul lien conservé est
+  `https://example.org/suite`, l'iframe YouTube garde son `src` et perd son
+  `srcdoc`, et aucun attribut `style` ne subsiste dans l'article.
