@@ -16,7 +16,7 @@ createServer(async (req, res) => {
   try {
     const body = await readFile(file);
     const ext = file.slice(file.lastIndexOf("."));
-    res.writeHead(200, { "content-type": TYPES[ext] || "application/octet-stream", "cache-control": "no-store" });
+    res.writeHead(200, { "content-type": TYPES[ext] || "application/octet-stream", "cache-control": "no-store", "access-control-allow-origin": "*" });
     res.end(body);
   } catch {
     res.writeHead(404, { "content-type": "text/plain" });

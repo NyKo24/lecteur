@@ -62,6 +62,50 @@
     for (const el of doc.querySelectorAll(CHROME)) el.remove();
   }
 
+  const HIDDEN_MARK = "data-dc-hidden";
+
+  /**
+   * Repère dans le document *vivant* tout ce qui n'est pas rendu à l'écran :
+   * menus dépliants repliés, modales d'abonnement, onglets inactifs, contenu
+   * de <template>. Readability travaille sur un clone détaché, sans mise en
+   * page, et ne peut donc pas faire la différence — c'est ainsi que le menu
+   * burger du Monde se retrouve au milieu de l'article.
+   *
+   * Deux temps volontairement séparés : on ne lit que la géométrie pendant le
+   * parcours, on ne marque qu'ensuite. Écrire un attribut en cours de lecture
+   * invaliderait la mise en page à chaque nœud et rendrait le parcours
+   * quadratique.
+   *
+   * @returns {Element[]} les éléments marqués, à démarquer après le clonage.
+   */
+  function markHidden() {
+    if (!document.body) return [];
+
+    const hidden = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(el) {
+        // getClientRects() vide sert de premier tri, très bon marché. On
+        // confirme ensuite au style calculé : sous content-visibility:auto, un
+        // paragraphe légitime encore loin sous la ligne de flottaison n'a pas
+        // non plus de rectangle, et le supprimer amputerait l'article.
+        if (el.tagName !== "BR" && el.getClientRects().length === 0) {
+          const style = getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") {
+            hidden.push(el);
+            return NodeFilter.FILTER_REJECT; // inutile de descendre plus bas
+          }
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    while (walker.nextNode()) {
+      /* le filtre fait tout le travail */
+    }
+
+    for (const el of hidden) el.setAttribute(HIDDEN_MARK, "");
+    return hidden;
+  }
+
   function promoteLazyImages(doc) {
     for (const img of doc.querySelectorAll("img")) {
       const src = img.getAttribute("src");
@@ -191,14 +235,18 @@
     }
 
     let article = null;
+    const marked = markHidden();
     try {
       const clone = document.cloneNode(true);
+      for (const el of clone.querySelectorAll(`[${HIDDEN_MARK}]`)) el.remove();
       stripChrome(clone);
       promoteLazyImages(clone);
       article = new Readability(clone, { keepClasses: false }).parse();
     } catch (err) {
       console.warn("[Lecteur] échec de l'extraction :", err);
       return null;
+    } finally {
+      for (const el of marked) el.removeAttribute(HIDDEN_MARK);
     }
 
     if (!article || !article.content) return null;
