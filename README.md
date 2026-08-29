@@ -91,7 +91,7 @@ comme dans l'extension, mais sans avoir à la recharger entre deux itérations
 
 ## Licence
 
-Le lecteur est écrit pour cet usage. `src/reader/readability.js` et
+Le lecteur est sous licence MIT (`LICENSE`). `src/reader/readability.js` et
 `src/reader/readerable.js` viennent de [@mozilla/readability](https://github.com/mozilla/readability),
 sous licence Apache 2.0 — voir `LICENSE-readability.md`.
 
@@ -107,7 +107,7 @@ Extraction :
 - image chargée en `data-src`, menu déplié en `display:none`, modale
   d'abonnement masquée, JSON-LD enfoui sous un conteneur masqué, titre suffixé
   du nom du site.
-- Attendu : titre sans le suffixe, « Revue de test · Benjamin Roger » en
+- Attendu : titre sans le suffixe, « Revue de test · la rédaction » en
   sous-titre, deux images affichées, aucune trace du menu ni de la modale.
 
 Assainissement, section « Pièges d'assainissement » :
