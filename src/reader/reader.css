@@ -176,7 +176,7 @@
   top: 54px;
   right: 14px;
   z-index: 3;
-  width: 292px;
+  width: 318px;
   max-height: calc(100vh - 70px);
   overflow-y: auto;
   padding: 12px;
@@ -232,6 +232,32 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
   color: var(--dc-fg);
+}
+
+.dc-row-slider {
+  gap: 8px;
+}
+
+.dc-slider {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--dc-link);
+  cursor: pointer;
+}
+
+.dc-slider:focus-visible {
+  outline: 2px solid var(--dc-link);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.dc-slider-value {
+  flex: 0 0 auto;
+  min-width: 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--dc-muted);
 }
 
 .dc-swatches {
@@ -319,7 +345,9 @@
 .dc-article {
   max-width: var(--dc-width);
   margin: 0 auto;
-  padding: 44px 24px 25vh;
+  /* En colonne étroite, la marge doit rester discrète ; en pleine largeur, le
+     texte ne doit pas venir buter contre le bord de la fenêtre. */
+  padding: 44px clamp(20px, 3vw, 52px) 25vh;
   font-family: var(--dc-font);
   font-size: var(--dc-size);
   line-height: var(--dc-lh);

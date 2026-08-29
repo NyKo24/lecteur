@@ -38,7 +38,9 @@
   const RANGES = {
     sizePx: { min: 14, max: 32, step: 1, unit: " px" },
     lineHeight: { min: 1.3, max: 2.0, step: 0.05, unit: "", digits: 2 },
-    widthPx: { min: 480, max: 1100, step: 40, unit: " px" },
+    // Course volontairement plus longue que les écrans courants : au-delà de la
+    // largeur de la fenêtre, la colonne l'occupe entièrement.
+    widthPx: { min: 480, max: 2560, step: 20, unit: " px" },
   };
 
   const clamp = (v, { min, max }) => Math.min(max, Math.max(min, v));
@@ -125,6 +127,14 @@
       ctl.minus.disabled = value <= range.min + 1e-9;
       ctl.plus.disabled = value >= range.max - 1e-9;
     }
+    for (const [key, ctl] of Object.entries(refs.sliders)) {
+      const value = prefs[key];
+      ctl.input.value = String(value);
+      // Au-delà de la fenêtre, afficher « 2200 px » n'apprendrait rien : ce que
+      // l'utilisateur voit, c'est une colonne qui va d'un bord à l'autre.
+      ctl.output.textContent =
+        value >= window.innerWidth ? "pleine" : `${value} px`;
+    }
   }
 
   function update(patch) {
@@ -157,8 +167,37 @@
     ]);
   }
 
+  /**
+   * Curseur, et non paire de boutons : la largeur couvre une course dix fois
+   * plus longue que la taille ou l'interligne, et doit s'atteindre d'un seul
+   * geste jusqu'au bord de la fenêtre.
+   */
+  function buildSlider(key, labelText) {
+    const range = RANGES[key];
+    const input = h("input", {
+      class: "dc-slider",
+      type: "range",
+      min: range.min,
+      max: range.max,
+      step: range.step,
+      "aria-label": labelText,
+    });
+    const output = h("output", { class: "dc-slider-value" });
+
+    input.addEventListener("input", () => update({ [key]: Number(input.value) }));
+
+    refs.sliders[key] = { input, output };
+
+    return h("div", { class: "dc-row dc-row-slider" }, [
+      h("span", { class: "dc-row-label", text: labelText }),
+      input,
+      output,
+    ]);
+  }
+
   function buildPanel() {
     refs.steppers = {};
+    refs.sliders = {};
 
     refs.swatches = THEMES.map((theme) => {
       const btn = h("button", {
@@ -198,7 +237,7 @@
       ]),
       buildStepper("sizePx", "Taille", "A−", "A+"),
       buildStepper("lineHeight", "Interligne", "−", "+"),
-      buildStepper("widthPx", "Largeur", "−", "+"),
+      buildSlider("widthPx", "Largeur"),
       h("hr", { class: "dc-sep" }),
       h("div", { class: "dc-fonts", role: "radiogroup", "aria-label": "Police" }, refs.fontButtons),
     ]);
@@ -349,6 +388,7 @@
       // du document et déclencherait un scroll qui refermerait le panneau en
       // pleine séance de réglage.
       surface.addEventListener("wheel", () => panelOpen && togglePanel(false), { passive: true });
+      window.addEventListener("resize", syncControls, { passive: true });
       document.addEventListener("keydown", onKeydown, true);
       shadow.addEventListener("keydown", onKeydown, true);
 
@@ -360,6 +400,7 @@
 
   function closeReader() {
     if (!host) return;
+    window.removeEventListener("resize", syncControls);
     document.removeEventListener("keydown", onKeydown, true);
     document.getElementById("dc-reader-print")?.remove();
     host.remove();
@@ -367,6 +408,7 @@
     shadow = null;
     panelOpen = false;
     refs.panel = null;
+    refs.sliders = {};
     thawPage();
   }
 

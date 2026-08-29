@@ -26,7 +26,7 @@ Le bouton **AA** ouvre le panneau de réglages :
 | Police | San Francisco, New York, Georgia, Palatino, Iowan Old Style, Charter, Athelas, Seravek, Avenir Next, Times New Roman |
 | Taille | 14 → 32 px |
 | Interligne | 1,3 → 2,0 |
-| Largeur | 480 → 1100 px |
+| Largeur | curseur, de 480 px à la pleine largeur de la fenêtre |
 
 Les réglages sont enregistrés dans `chrome.storage.sync` : ils suivent d'un
 onglet, d'une page et d'une machine à l'autre.
