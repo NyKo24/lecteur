@@ -64,6 +64,14 @@
 
   const HIDDEN_MARK = "data-dc-hidden";
 
+  /* Jamais rendues, mais à laisser en place : Readability y lit les métadonnées
+     de l'article (le JSON-LD, d'où viennent le titre, l'auteur et le nom du
+     site, vit dans un <script> du corps de page sur bien des journaux). Elle
+     fait elle-même le ménage ensuite. */
+  const NEVER_HIDDEN = new Set([
+    "BR", "SCRIPT", "STYLE", "LINK", "META", "NOSCRIPT", "TEMPLATE",
+  ]);
+
   /**
    * Repère dans le document *vivant* tout ce qui n'est pas rendu à l'écran :
    * menus dépliants repliés, modales d'abonnement, onglets inactifs, contenu
@@ -88,7 +96,7 @@
         // confirme ensuite au style calculé : sous content-visibility:auto, un
         // paragraphe légitime encore loin sous la ligne de flottaison n'a pas
         // non plus de rectangle, et le supprimer amputerait l'article.
-        if (el.tagName !== "BR" && el.getClientRects().length === 0) {
+        if (!NEVER_HIDDEN.has(el.tagName) && el.getClientRects().length === 0) {
           const style = getComputedStyle(el);
           if (style.display === "none" || style.visibility === "hidden") {
             hidden.push(el);
