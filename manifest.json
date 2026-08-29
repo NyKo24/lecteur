@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Lecteur",
+  "version": "1.0.0",
+  "description": "Le mode Lecteur de Safari, sur Chrome : isole le texte d'un article et laisse choisir thème, police, taille, interligne et largeur.",
+  "permissions": ["scripting", "storage", "activeTab"],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_title": "Afficher en mode Lecteur",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["src/reader/reader.css"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

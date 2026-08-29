@@ -1,0 +1,236 @@
+/**
+ * Lecteur — extraction de l'article.
+ *
+ * Chaîne : clone du document → réparation des images différées → Readability →
+ * assainissement → fragment DOM prêt à insérer.
+ *
+ * On travaille sur un clone : la page d'origine ne doit jamais être modifiée,
+ * puisque l'utilisateur y revient en fermant le lecteur. Le clone conserve
+ * l'URL du document, donc Readability résout correctement les liens relatifs.
+ */
+(() => {
+  "use strict";
+  if (window.__dcExtract) return;
+
+  /* Attributs de lazy-loading que Readability ne rattrape pas : il ne reconnaît
+     une URL d'image qu'à son extension (.jpg/.png/.webp), ce qui rate les CDN
+     qui servent en query-string, ainsi que .avif et .gif. */
+  const LAZY_SRC = [
+    "data-src",
+    "data-lazy-src",
+    "data-original",
+    "data-hi-res-src",
+    "data-actualsrc",
+    "data-echo",
+  ];
+  const LAZY_SRCSET = ["data-srcset", "data-lazy-srcset", "data-original-set"];
+
+  const PLACEHOLDER = /^data:image\/(gif|svg\+xml|png);/i;
+  const URL_LIKE = /^(https?:\/\/|\/\/|\/|\.{1,2}\/)/i;
+
+  /** Éléments qu'on ne laisse jamais entrer dans le lecteur. */
+  const BLOCKED = new Set([
+    "SCRIPT", "STYLE", "LINK", "OBJECT", "EMBED", "APPLET", "BASE", "META",
+    "FORM", "INPUT", "BUTTON", "SELECT", "TEXTAREA", "NOSCRIPT", "TEMPLATE",
+    "DIALOG", "AUDIO",
+  ]);
+
+  /** Seuls ces hôtes ont le droit de rester en <iframe> (lecteurs vidéo). */
+  const VIDEO_EMBED =
+    /\/\/(?:[\w-]+\.)*(?:youtube(?:-nocookie)?\.com|youtu\.be|player\.vimeo\.com|dailymotion\.com|ina\.fr|arte\.tv|soundcloud\.com|spotify\.com)\//i;
+
+  /* Habillage de navigation à retirer avant l'analyse. Readability écarte déjà
+     la plupart des blocs de ce type, mais quand ils sont *imbriqués dans* le
+     contenu il les fait tomber avec ce qui les entoure : les liens
+     « [modifier] » de Wikipédia, par exemple, donnent aux blocs de titre une
+     densité de liens telle que les titres de section disparaissent tous. */
+  const CHROME = [
+    "nav",
+    '[role="navigation"]',
+    '[role="search"]',
+    ".mw-editsection",
+    ".mw-jump-link",
+    // Bandeaux de maintenance et boîtes de navigation MediaWiki, mêmes classes
+    // dans toutes les langues.
+    ".ambox",
+    ".metadata",
+    ".bandeau-container",
+    ".navbox",
+  ].join(",");
+
+  function stripChrome(doc) {
+    for (const el of doc.querySelectorAll(CHROME)) el.remove();
+  }
+
+  function promoteLazyImages(doc) {
+    for (const img of doc.querySelectorAll("img")) {
+      const src = img.getAttribute("src");
+      const isPlaceholder =
+        !src || (PLACEHOLDER.test(src) && src.length < 512);
+
+      if (isPlaceholder) {
+        for (const name of LAZY_SRC) {
+          const value = (img.getAttribute(name) || "").trim();
+          if (value && URL_LIKE.test(value)) {
+            img.setAttribute("src", value);
+            break;
+          }
+        }
+      }
+
+      if (!(img.getAttribute("srcset") || "").trim()) {
+        for (const name of LAZY_SRCSET) {
+          const value = (img.getAttribute(name) || "").trim();
+          if (value) {
+            img.setAttribute("srcset", value);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  function sanitize(root) {
+    const doomed = [];
+    const walker = root.ownerDocument.createTreeWalker(
+      root,
+      NodeFilter.SHOW_ELEMENT
+    );
+
+    while (walker.nextNode()) {
+      const el = walker.currentNode;
+      const tag = el.tagName.toUpperCase();
+
+      if (tag === "IFRAME") {
+        if (!VIDEO_EMBED.test(el.getAttribute("src") || "")) doomed.push(el);
+        continue;
+      }
+      if (BLOCKED.has(tag)) {
+        doomed.push(el);
+        continue;
+      }
+
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith("on")) {
+          el.removeAttribute(attr.name);
+        } else if (
+          (name === "href" || name === "src" || name === "xlink:href") &&
+          /^\s*(javascript|vbscript|data:text\/html)/i.test(attr.value)
+        ) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+
+    for (const el of doomed) el.remove();
+  }
+
+  /**
+   * Retire le nom du site accolé au titre (« Titre — Le Monde »). Readability
+   * gère déjà « | » et « - » ; l'em-dash et le point médian lui échappent.
+   */
+  function trimSiteSuffix(title, siteName) {
+    const match = title.match(/^(.{15,}?)\s+[–—|·•]\s+(.{2,40})$/);
+    if (!match) return title;
+
+    const tail = match[2].trim().toLowerCase();
+    const host = location.hostname.replace(/^www\./, "").split(".")[0];
+    const known = [siteName, host]
+      .filter(Boolean)
+      .map((t) => t.trim().toLowerCase());
+
+    const isSite = known.some((c) => c && (tail === c || tail.includes(c) || c.includes(tail)));
+    return isSite ? match[1].trim() : title;
+  }
+
+  const normalizeTitle = (text) =>
+    text.replace(/\s+/g, " ").replace(/[«»""'']/g, '"').trim().toLowerCase();
+
+  /**
+   * Retire le titre en tête de corps d'article quand il redit celui qu'on
+   * affiche déjà dans l'en-tête. Readability fait déjà ce ménage, mais rate
+   * les cas où ponctuation ou espaces diffèrent (et il transforme tout h1 en
+   * h2, donc on cherche les deux). On ne supprime que sur correspondance de
+   * texte : jamais un intertitre légitime.
+   */
+  function dropDuplicateHeading(root, title) {
+    if (!title) return;
+
+    const heading = root.querySelector("h1, h2, h3");
+    if (!heading) return;
+
+    let preceding = 0;
+    for (let el = heading; el && el !== root; el = el.parentElement) {
+      for (let s = el.previousElementSibling; s; s = s.previousElementSibling) {
+        preceding++;
+      }
+    }
+    if (preceding > 1) return;
+
+    const a = normalizeTitle(heading.textContent);
+    const b = normalizeTitle(title);
+    const same =
+      a === b || (a.length > 12 && (a.startsWith(b) || b.startsWith(a)));
+    if (a && same) heading.remove();
+  }
+
+  /**
+   * @returns {{title:string, byline:string, siteName:string, lang:string,
+   *            dir:string, length:number, content:DocumentFragment} | null}
+   */
+  window.__dcExtract = function extract() {
+    // Garde-fou amont : sur une page sans texte suivi (application web, page
+    // de résultats, formulaire) on s'arrête avant de cloner tout le document.
+    // Le test reste volontairement permissif — refuser un vrai article serait
+    // bien plus gênant qu'ouvrir le lecteur sur une page de sommaire.
+    try {
+      if (!isProbablyReaderable(document)) return null;
+    } catch {
+      /* pas bloquant : on tente l'extraction quand même */
+    }
+
+    let article = null;
+    try {
+      const clone = document.cloneNode(true);
+      stripChrome(clone);
+      promoteLazyImages(clone);
+      article = new Readability(clone, { keepClasses: false }).parse();
+    } catch (err) {
+      console.warn("[Lecteur] échec de l'extraction :", err);
+      return null;
+    }
+
+    if (!article || !article.content) return null;
+    if ((article.textContent || "").trim().length < 250) return null;
+
+    const parsed = new DOMParser().parseFromString(article.content, "text/html");
+    sanitize(parsed.body);
+
+    const siteName = (
+      article.siteName || location.hostname.replace(/^www\./, "")
+    ).trim();
+    const title = trimSiteSuffix(
+      (article.title || document.title || "").trim(),
+      article.siteName
+    );
+    dropDuplicateHeading(parsed.body, title);
+
+    // adoptNode (et non importNode) : le nœud est *déplacé* hors du document
+    // parsé, donc la boucle progresse.
+    const fragment = document.createDocumentFragment();
+    while (parsed.body.firstChild) {
+      fragment.appendChild(document.adoptNode(parsed.body.firstChild));
+    }
+
+    return {
+      title,
+      byline: (article.byline || "").trim(),
+      siteName,
+      lang: article.lang || document.documentElement.lang || "",
+      dir: article.dir || document.documentElement.dir || "ltr",
+      length: article.length || 0,
+      content: fragment,
+    };
+  };
+})();
